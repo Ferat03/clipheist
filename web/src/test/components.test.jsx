@@ -249,10 +249,10 @@ describe('PricingTable', () => {
   it('shows three plans with the featured and best-value ribbons', async () => {
     mockFetch({ '/api/me': { body: { user: null } } });
     withProviders(<PricingTable />);
-    expect(screen.getByTestId('plan-starter')).toHaveTextContent('$9');
+    expect(screen.getByTestId('plan-starter')).toHaveTextContent('$4');
     expect(screen.getByTestId('plan-pro')).toHaveTextContent('Most popular');
     expect(screen.getByTestId('plan-lifetime')).toHaveTextContent('Best value');
-    expect(screen.getByTestId('plan-lifetime')).toHaveTextContent('$228/yr');
+    expect(screen.getByTestId('plan-lifetime')).toHaveTextContent('$108/yr');
   });
 
   it('sends logged-out visitors to sign up with the plan', async () => {

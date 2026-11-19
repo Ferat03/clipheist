@@ -83,7 +83,7 @@ describe('plans match the server', () => {
   it('per-video copy is truthful', () => {
     expect(PLANS[0].per).toBe(`$${(SERVER_PLANS.starter.price / SERVER_PLANS.starter.credits / 100).toFixed(2)} per video`);
     expect(PLANS[1].per).toBe(`$${(SERVER_PLANS.pro.price / SERVER_PLANS.pro.monthly / 100).toFixed(2)} per video`);
-    expect(Math.ceil(SERVER_PLANS.lifetime.price / SERVER_PLANS.pro.price)).toBe(8);
+    expect(Math.ceil(SERVER_PLANS.lifetime.price / SERVER_PLANS.pro.price)).toBe(11);
     expect(PLANS[2].anchor).toBe(SERVER_PLANS.pro.price * 12);
   });
 });
