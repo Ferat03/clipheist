@@ -2,7 +2,7 @@ export const PLANS = {
   starter: {
     id: 'starter',
     name: 'Starter',
-    price: 900,
+    price: 400,
     mode: 'payment',
     credits: 10,
     tagline: '10 videos, never expire',
@@ -11,7 +11,7 @@ export const PLANS = {
   pro: {
     id: 'pro',
     name: 'Pro',
-    price: 1900,
+    price: 900,
     mode: 'subscription',
     monthly: 60,
     tagline: '60 videos every month',
@@ -20,7 +20,7 @@ export const PLANS = {
   lifetime: {
     id: 'lifetime',
     name: 'Lifetime',
-    price: 14900,
+    price: 9600,
     mode: 'payment',
     unlimited: true,
     tagline: 'Unlimited. Pay once.',

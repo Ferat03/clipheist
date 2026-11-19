@@ -81,9 +81,9 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres npm run test:pos
 | Plan | Price | Includes |
 |---|---|---|
 | Free run | $0 | One video, top 3 clips visible, the rest shown locked |
-| Starter | $9 one-time | 10 videos, credits never expire |
-| Pro | $19/month | 60 videos a month |
-| Lifetime | $149 once | Unlimited |
+| Starter | $4 one-time | 10 videos, credits never expire |
+| Pro | $9/month | 60 videos a month |
+| Lifetime | $96 once | Unlimited |
 
 A run that fails or finds no clips is refunded automatically.
 

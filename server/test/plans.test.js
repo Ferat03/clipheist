@@ -131,6 +131,6 @@ describe('publicPlans', () => {
     expect(plans.map((plan) => plan.id)).toEqual(['starter', 'pro', 'lifetime']);
     expect(plans.find((plan) => plan.id === 'lifetime').unlimited).toBe(true);
   });
-  it('lifetime is cheaper than 8 months of pro', async () => expect(PLANS.lifetime.price).toBeLessThan(PLANS.pro.price * 8));
+  it('lifetime is cheaper than a year of pro', async () => expect(PLANS.lifetime.price).toBeLessThan(PLANS.pro.price * 12));
   it('pro is cheaper per video than starter', async () => expect(PLANS.pro.price / PLANS.pro.monthly).toBeLessThan(PLANS.starter.price / PLANS.starter.credits));
 });

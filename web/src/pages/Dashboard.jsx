@@ -60,7 +60,7 @@ const PlanLine = ({ access }) => {
           </>
         ) : (
           <>
-            <b>You’ve used your free run.</b> Unlock every clip and downloads from $9.
+            <b>You’ve used your free run.</b> Unlock every clip and downloads from $4.
           </>
         )}
       </span>

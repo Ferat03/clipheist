@@ -133,6 +133,6 @@ describe('stripe webhooks', () => {
     const fields = checkoutFields({ plan: PLANS.lifetime, userId: 7, email: 'a@b.co', successUrl: 's', cancelUrl: 'c' });
     expect(fields.mode).toBe('payment');
     expect(fields.line_items[0].price_data.recurring).toBeUndefined();
-    expect(fields.line_items[0].price_data.unit_amount).toBe(14900);
+    expect(fields.line_items[0].price_data.unit_amount).toBe(9600);
   });
 });
