@@ -2,8 +2,10 @@ import { randomBytes } from 'node:crypto';
 import express, { Router } from 'express';
 
 import { asyncRoute } from '../lib/asyncRoute.js';
-import { PLANS, grantPlan, publicPlans } from '../lib/plans.js';
-import { checkoutFields, createCheckoutSession, verifyWebhook } from '../lib/stripe.js';
+import { PLANS, grantPlan, isPro, publicPlans } from '../lib/plans.js';
+import { checkoutFields, createCheckoutSession, createPortalSession, invoiceSubscription, verifyWebhook } from '../lib/stripe.js';
+
+const PAID = new Set(['paid', 'no_payment_required']);
 
 const markPaid = async (db, paymentId) =>
   (await db.run("UPDATE payments SET status = 'paid', completed_at = ? WHERE id = ? AND status = 'pending'", [Date.now(), paymentId]))
@@ -11,7 +13,10 @@ const markPaid = async (db, paymentId) =>
 
 export const handleStripeEvent = async (db, event) => {
   const object = event?.data?.object;
-  if (event?.type === 'checkout.session.completed') {
+  // Card payments arrive paid in checkout.session.completed. Delayed methods (bank debits) arrive
+  // unpaid there and are granted only on checkout.session.async_payment_succeeded.
+  if (event?.type === 'checkout.session.completed' || event?.type === 'checkout.session.async_payment_succeeded') {
+    if (!PAID.has(object?.payment_status)) return false;
     const plan = object?.metadata?.plan;
     const userId = Number(object?.client_reference_id);
     if (!PLANS[plan] || !Number.isInteger(userId)) return false;
@@ -25,7 +30,9 @@ export const handleStripeEvent = async (db, event) => {
     return grantPlan(db, userId, plan, { customer: object.customer ?? null, subscription: object.subscription ?? null });
   }
   if (event?.type === 'invoice.paid' && object?.billing_reason === 'subscription_cycle') {
-    const user = await db.get('SELECT id FROM users WHERE stripe_subscription = ?', [object.subscription]);
+    const subscription = invoiceSubscription(object);
+    if (!subscription) return false;
+    const user = await db.get('SELECT id FROM users WHERE stripe_subscription = ?', [subscription]);
     if (!user) return false;
     const inserted = await db.run(
       "INSERT INTO payments (id, user_id, plan, status, created_at, completed_at) VALUES (?, ?, 'pro', 'paid', ?, ?) ON CONFLICT (id) DO NOTHING",
@@ -33,6 +40,10 @@ export const handleStripeEvent = async (db, event) => {
     );
     if (!inserted.changes) return false;
     return grantPlan(db, user.id, 'pro');
+  }
+  // Cancelled Pro keeps working until the paid month ends; forgetting the subscription lets them subscribe again.
+  if (event?.type === 'customer.subscription.deleted' && object?.id) {
+    return (await db.run('UPDATE users SET stripe_subscription = NULL WHERE stripe_subscription = ?', [object.id])).changes > 0;
   }
   return false;
 };
@@ -48,6 +59,9 @@ export const billingRoutes = ({ db, config }) => {
     const plan = PLANS[req.body?.plan];
     if (!plan) return res.status(400).json({ error: 'Pick a plan.' });
     if (req.user.lifetime) return res.status(400).json({ error: 'You already have Lifetime access.' });
+    if (plan.id === 'pro' && req.user.stripe_subscription && isPro(req.user)) {
+      return res.status(400).json({ error: 'You already have Pro. Manage it from your dashboard.' });
+    }
 
     if (checkoutMode === 'stripe') {
       try {
@@ -83,6 +97,17 @@ export const billingRoutes = ({ db, config }) => {
       return res.json({ url: `/checkout/test?id=${id}&plan=${plan.id}` });
     }
     return res.status(503).json({ error: 'Checkout is not configured.' });
+  }));
+
+  router.post('/portal', asyncRoute(async (req, res) => {
+    if (!req.user) return res.status(401).json({ error: 'Log in to continue.' });
+    if (checkoutMode !== 'stripe' || !req.user.stripe_customer) return res.status(404).json({ error: 'No billing to manage yet.' });
+    try {
+      const session = await createPortalSession(config.stripeKey, { customer: req.user.stripe_customer, returnUrl: `${config.appOrigin}/app` });
+      return res.json({ url: session.url });
+    } catch {
+      return res.status(502).json({ error: 'Billing is unavailable right now. Try again shortly.' });
+    }
   }));
 
   router.post('/test-complete', express.json({ limit: '2kb' }), asyncRoute(async (req, res) => {

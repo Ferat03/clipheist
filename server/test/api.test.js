@@ -330,7 +330,7 @@ describe('billing', () => {
       return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`;
     };
     const completed = (userId, plan, id = 'cs_test_1') =>
-      JSON.stringify({ type: 'checkout.session.completed', data: { object: { id, client_reference_id: String(userId), metadata: { plan }, customer: 'cus_1', subscription: 'sub_1' } } });
+      JSON.stringify({ type: 'checkout.session.completed', data: { object: { id, payment_status: 'paid', client_reference_id: String(userId), metadata: { plan }, customer: 'cus_1', subscription: 'sub_1' } } });
 
     it('grants the plan once even if Stripe retries', async () => {
       const ctx = await createTestApp();
@@ -354,6 +354,51 @@ describe('billing', () => {
       await request(ctx.app).post('/api/billing/webhook').set('Content-Type', 'application/json').set('Stripe-Signature', sign(invoice)).send(invoice).expect(200);
       expect((await ctx.db.get('SELECT pro_until FROM users WHERE id = ?', [userId])).pro_until).toBeGreaterThan(before);
       expect((await agent.get('/api/me')).body.user.access.plan).toBe('pro');
+    });
+
+    const post = (ctx, payload) => {
+      const body = JSON.stringify(payload);
+      return request(ctx.app).post('/api/billing/webhook').set('Content-Type', 'application/json').set('Stripe-Signature', sign(body)).send(body).expect(200);
+    };
+    const userIdOf = async (ctx, email) => (await ctx.db.get('SELECT id FROM users WHERE email = ?', [email])).id;
+
+    it('waits for delayed payments to clear before granting', async () => {
+      const ctx = await createTestApp();
+      const agent = await signedUp(ctx, 'slow@test.dev');
+      const object = { id: 'cs_slow', payment_status: 'unpaid', client_reference_id: String(await userIdOf(ctx, 'slow@test.dev')), metadata: { plan: 'lifetime' } };
+      await post(ctx, { type: 'checkout.session.completed', data: { object } });
+      expect((await agent.get('/api/me')).body.user.access.plan).toBe('trial');
+      await post(ctx, { type: 'checkout.session.async_payment_succeeded', data: { object: { ...object, payment_status: 'paid' } } });
+      expect((await agent.get('/api/me')).body.user.access.plan).toBe('lifetime');
+    });
+
+    it('renews pro from invoices in the newer Stripe format', async () => {
+      const ctx = await createTestApp();
+      await signedUp(ctx, 'newfmt@test.dev');
+      const userId = await userIdOf(ctx, 'newfmt@test.dev');
+      await post(ctx, JSON.parse(completed(userId, 'pro', 'cs_new')));
+      const before = (await ctx.db.get('SELECT pro_until FROM users WHERE id = ?', [userId])).pro_until;
+      await post(ctx, { type: 'invoice.paid', data: { object: { id: 'in_new', billing_reason: 'subscription_cycle', parent: { subscription_details: { subscription: 'sub_1' } } } } });
+      expect((await ctx.db.get('SELECT pro_until FROM users WHERE id = ?', [userId])).pro_until).toBeGreaterThan(before);
+    });
+
+    it('lets a cancelled subscriber subscribe again but blocks a second live subscription', async () => {
+      const ctx = await createTestApp({ config: { stripeKey: 'sk_test_x', devCheckout: false } });
+      const agent = await signedUp(ctx, 'twice@test.dev');
+      await post(ctx, JSON.parse(completed(await userIdOf(ctx, 'twice@test.dev'), 'pro', 'cs_twice')));
+      const again = await agent.post('/api/billing/checkout').set('Origin', ORIGIN).send({ plan: 'pro' });
+      expect(again.status).toBe(400);
+      expect(again.body.error).toMatch(/already have Pro/);
+      expect((await agent.get('/api/me')).body.user.canManageBilling).toBe(true);
+      await post(ctx, { type: 'customer.subscription.deleted', data: { object: { id: 'sub_1' } } });
+      expect((await ctx.db.get("SELECT stripe_subscription FROM users WHERE email = 'twice@test.dev'")).stripe_subscription).toBeNull();
+      expect((await agent.get('/api/me')).body.user.access.plan).toBe('pro');
+    });
+
+    it('has no billing portal before the first payment', async () => {
+      const ctx = await createTestApp({ config: { stripeKey: 'sk_test_x', devCheckout: false } });
+      const agent = await signedUp(ctx);
+      await agent.post('/api/billing/portal').set('Origin', ORIGIN).expect(404);
     });
 
     it('rejects unsigned events', async () => {

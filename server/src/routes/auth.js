@@ -21,7 +21,8 @@ export const toMe = (user) =>
     ? {
         email: user.email,
         createdAt: user.created_at,
-        access: entitlement(user)
+        access: entitlement(user),
+        canManageBilling: Boolean(user.stripe_customer)
       }
     : null;
 

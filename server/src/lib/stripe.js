@@ -32,16 +32,26 @@ export const checkoutFields = ({ plan, userId, email, successUrl, cancelUrl }) =
   }
 });
 
-export const createCheckoutSession = async (secretKey, fields, fetchImpl = fetch) => {
-  const response = await fetchImpl(`${STRIPE_API}/checkout/sessions`, {
+const stripePost = async (secretKey, path, fields, fetchImpl = fetch) => {
+  const response = await fetchImpl(`${STRIPE_API}${path}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(form(fields)).toString()
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data?.error?.message ?? 'Stripe checkout failed');
+  if (!response.ok) throw new Error(data?.error?.message ?? 'Stripe request failed');
   return data;
 };
+
+export const createCheckoutSession = (secretKey, fields, fetchImpl = fetch) => stripePost(secretKey, '/checkout/sessions', fields, fetchImpl);
+
+// Stripe's hosted customer portal: cancel Pro, change card, download invoices.
+export const createPortalSession = (secretKey, { customer, returnUrl }, fetchImpl = fetch) =>
+  stripePost(secretKey, '/billing_portal/sessions', { customer, return_url: returnUrl }, fetchImpl);
+
+// Invoices carry the subscription id at the top level on older API versions and under
+// parent.subscription_details on newer ones (2025-03-31 onward).
+export const invoiceSubscription = (invoice) => invoice?.subscription ?? invoice?.parent?.subscription_details?.subscription ?? null;
 
 export const verifyWebhook = (rawBody, header, secret, { now = Date.now(), toleranceSeconds = 300 } = {}) => {
   if (!secret || !header || !rawBody) return null;

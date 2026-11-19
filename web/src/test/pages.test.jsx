@@ -134,6 +134,17 @@ describe('dashboard', () => {
     expect(await screen.findByText('No clips yet')).toBeInTheDocument();
   });
 
+  it('offers billing management to paying Stripe customers only', async () => {
+    renderApp('/app', { '/api/me': { user: { ...TRIAL_USER, canManageBilling: true, access: { plan: 'pro', isPaid: true, canRun: true, remaining: 60 } } }, '/api/jobs': { jobs: [] } });
+    expect(await screen.findByRole('button', { name: 'Manage billing' })).toBeInTheDocument();
+  });
+
+  it('hides billing management without a Stripe customer', async () => {
+    renderApp('/app', { '/api/me': { user: { ...TRIAL_USER, access: { plan: 'starter', isPaid: true, canRun: true, remaining: 10 } } }, '/api/jobs': { jobs: [] } });
+    await screen.findByText(/videos left on/);
+    expect(screen.queryByRole('button', { name: 'Manage billing' })).toBeNull();
+  });
+
   it('lists past videos', async () => {
     renderApp('/app', {
       '/api/me': { user: { ...TRIAL_USER, access: { plan: 'lifetime', isPaid: true, canRun: true } } },

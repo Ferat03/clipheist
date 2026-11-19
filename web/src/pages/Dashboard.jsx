@@ -30,7 +30,30 @@ const Run = ({ job }) => (
   </Link>
 );
 
-const PlanLine = ({ access }) => {
+const ManageBilling = () => {
+  const [isBusy, setIsBusy] = useState(false);
+  const [toast, showToast] = useToast();
+  const open = async () => {
+    setIsBusy(true);
+    try {
+      const { url } = await api('/billing/portal', { method: 'POST' });
+      window.location.assign(url);
+    } catch (err) {
+      showToast(err.message);
+      setIsBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={open} disabled={isBusy}>
+        Manage billing
+      </button>
+      {toast}
+    </>
+  );
+};
+
+const PlanLine = ({ access, canManageBilling }) => {
   if (!access) return null;
   if (access.plan === 'lifetime')
     return (
@@ -38,6 +61,7 @@ const PlanLine = ({ access }) => {
         <span>
           <b>Lifetime</b> · unlimited videos
         </span>
+        {canManageBilling && <ManageBilling />}
       </div>
     );
   if (access.isPaid)
@@ -46,6 +70,7 @@ const PlanLine = ({ access }) => {
         <span>
           <b>{access.remaining}</b> {access.remaining === 1 ? 'video' : 'videos'} left on {PLANS.find((plan) => plan.id === access.plan)?.name ?? 'your plan'}
         </span>
+        {canManageBilling && <ManageBilling />}
         <Link to="/pricing" className="btn btn-secondary btn-sm">
           Get more
         </Link>
@@ -119,7 +144,7 @@ const Dashboard = () => {
         <div style={{ marginTop: 24 }}>
           <UrlForm onSubmit={start} isBusy={isBusy} error={error} initialValue={params.get('url') ?? ''} autoFocus />
         </div>
-        <PlanLine access={user?.access} />
+        <PlanLine access={user?.access} canManageBilling={user?.canManageBilling} />
 
         <div className="list-head">
           <h2>Your videos</h2>
