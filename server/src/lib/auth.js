@@ -51,6 +51,8 @@ export const findSessionUser = async (db, token, now = Date.now()) => {
   ]);
 };
 
+export const purgeExpiredSessions = async (db, now = Date.now()) => (await db.run('DELETE FROM sessions WHERE expires_at <= ?', [now])).changes;
+
 export const deleteSession = async (db, token) => {
   if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(token)]);
 };

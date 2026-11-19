@@ -92,6 +92,15 @@ export const grantPlan = async (db, userId, planId, { now = Date.now(), customer
   return true;
 };
 
+// Undo a plan after a full refund or a chargeback, so nobody keeps what was paid back.
+export const revokePlan = async (db, userId, planId, now = Date.now()) => {
+  if (planId === 'starter') await db.run('UPDATE users SET credits = GREATEST(credits - ?, 0) WHERE id = ?', [PLANS.starter.credits, userId]);
+  else if (planId === 'lifetime') await db.run('UPDATE users SET lifetime = 0 WHERE id = ?', [userId]);
+  else if (planId === 'pro') await db.run('UPDATE users SET pro_until = ?, stripe_subscription = NULL WHERE id = ? AND pro_until > ?', [now, userId, now]);
+  else return false;
+  return true;
+};
+
 export const publicPlans = () =>
   Object.values(PLANS).map(({ id, name, price, mode, tagline, perks, credits, monthly, unlimited }) => ({
     id,

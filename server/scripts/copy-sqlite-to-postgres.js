@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import pg from 'pg';
 
-import { postgresFromEnv } from '../src/lib/db.js';
+import { postgresFromEnv, sslFor } from '../src/lib/db.js';
 
 const TABLES = [
   ['users', ['id', 'email', 'pass_hash', 'credits', 'lifetime', 'pro_until', 'period_start', 'period_used', 'trial_used', 'stripe_customer', 'stripe_subscription', 'created_at', 'google_sub']],
@@ -26,7 +26,7 @@ const placeholders = (rowCount, columnCount) =>
 const source = new Database(file, { readonly: true });
 const connection = typeof target === 'string' ? { connectionString: target } : target;
 const isLocal = typeof target === 'string' ? /@(localhost|127\.0\.0\.1)[:/]/.test(target) : /^(localhost|127\.0\.0\.1)$/.test(target.host);
-const client = new pg.Client({ ...connection, ssl: isLocal ? false : { rejectUnauthorized: false } });
+const client = new pg.Client({ ...connection, ssl: sslFor(target, { isLocal }) });
 await client.connect();
 
 try {

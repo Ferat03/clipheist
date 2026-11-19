@@ -13,6 +13,7 @@ COPY package.json package-lock.json ./
 COPY server/package.json server/
 RUN npm ci --workspace server --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY server/src server/src
+COPY server/certs server/certs
 
 ENV NODE_ENV=production \
     PORT=10000 \

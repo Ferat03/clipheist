@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import pg from 'pg';
+
+const SUPABASE_CA = new URL('../../certs/supabase-ca.crt', import.meta.url);
 
 const SQLITE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -120,6 +123,24 @@ export const normalizeConnectionString = (value) => {
 };
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1)$/;
+const SUPABASE_HOST = /\.supabase\.(com|co)$/i;
+
+const hostOf = (target) => {
+  if (typeof target !== 'string') return target?.host ?? '';
+  try {
+    return new URL(normalizeConnectionString(target)).hostname;
+  } catch {
+    return '';
+  }
+};
+
+// Remote connections always verify the server certificate. Supabase signs with its own root CA,
+// which ships in server/certs; other hosts use the system CAs.
+export const sslFor = (target, { isLocal }) => {
+  if (isLocal) return false;
+  if (SUPABASE_HOST.test(hostOf(target))) return { rejectUnauthorized: true, ca: readFileSync(SUPABASE_CA, 'utf8') };
+  return { rejectUnauthorized: true };
+};
 
 const toPoolTarget = (target) => {
   if (typeof target !== 'string') return { ...target, isLocal: LOCAL_HOST.test(target.host ?? '') };
@@ -145,7 +166,7 @@ const openPostgres = (target, schema) => {
   const pool = new pg.Pool({
     ...connection,
     max: Number(process.env.DATABASE_POOL_MAX) || 10,
-    ssl: isLocal ? false : { rejectUnauthorized: false },
+    ssl: sslFor(target, { isLocal }),
     ...(schema && { options: `-c search_path=${schema}` })
   });
   const tx = async (fn) => {

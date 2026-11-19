@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createApp } from './app.js';
 import { youtubeFetcher } from './engine/fetcher.js';
+import { purgeExpiredSessions } from './lib/auth.js';
 import { openDb, postgresFromEnv } from './lib/db.js';
 import { createMedia } from './lib/media.js';
 import { createQueue } from './lib/queue.js';
@@ -19,6 +20,7 @@ const config = {
   appOrigin: process.env.APP_ORIGIN || (isProd ? `http://localhost:${port}` : 'http://localhost:5173'),
   stripeKey: process.env.STRIPE_SECRET_KEY || '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
+  stripePortalConfig: process.env.STRIPE_PORTAL_CONFIG || '',
   google: { clientId: process.env.GOOGLE_CLIENT_ID || '', clientSecret: process.env.GOOGLE_CLIENT_SECRET || '' },
   proxySecret: process.env.PROXY_SECRET || '',
   devCheckout: !isProd || process.env.ALLOW_TEST_CHECKOUT === '1',
@@ -35,6 +37,9 @@ const queue = createQueue({
   onDone: (job, result) => media.warm((result?.clips ?? []).slice(0, WARM_CLIPS).map((clip) => ({ videoId: job.videoId, start: clip.start, end: clip.end })))
 });
 const recovered = await queue.recover();
+const purgeSessions = () => purgeExpiredSessions(db).catch(() => 0);
+purgeSessions();
+setInterval(purgeSessions, 6 * 60 * 60 * 1000).unref();
 const app = createApp({ db, fetcher: youtubeFetcher, queue, media, config });
 
 const demo = app.locals.demo;
