@@ -7,12 +7,15 @@
   "scripts": {
     "dev": "node --watch --env-file-if-exists=../.env src/index.js",
     "start": "NODE_ENV=production node --env-file-if-exists=../.env src/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:postgres": "vitest run",
+    "db:copy": "node --env-file-if-exists=../.env scripts/copy-sqlite-to-postgres.js ../data/clipheist.db"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",
     "compression": "^1.7.5",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
   },
   "devDependencies": {
     "supertest": "^7.0.0",

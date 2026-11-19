@@ -15,14 +15,17 @@ export const createQueue = ({ db, fetcher, concurrency = 2, cacheTtlMs = SIX_HOU
     for (const fn of set) fn(jobId);
   };
 
-  const setJob = (jobId, fields) => {
+  const setJob = async (jobId, fields) => {
     const keys = Object.keys(fields);
-    db.prepare(`UPDATE jobs SET ${keys.map((key) => `${key} = @${key}`).join(', ')} WHERE id = @id`).run({ ...fields, id: jobId });
+    await db.run(`UPDATE jobs SET ${keys.map((key) => `${key} = ?`).join(', ')} WHERE id = ?`, [
+      ...keys.map((key) => fields[key]),
+      jobId
+    ]);
     emit(jobId);
   };
 
-  const cached = (videoId, now = Date.now()) => {
-    const row = db.prepare('SELECT result_json, analyzed_at FROM analyses WHERE video_id = ?').get(videoId);
+  const cached = async (videoId, now = Date.now()) => {
+    const row = await db.get('SELECT result_json, analyzed_at FROM analyses WHERE video_id = ?', [videoId]);
     if (!row || now - row.analyzed_at >= cacheTtlMs) return null;
     const result = JSON.parse(row.result_json);
     return result?.engine === ENGINE_VERSION ? result : null;
@@ -42,7 +45,7 @@ export const createQueue = ({ db, fetcher, concurrency = 2, cacheTtlMs = SIX_HOU
     const now = Date.now();
     if (next.stage !== previous.stage) {
       lastEmit.set(jobId, now);
-      setJob(jobId, { stage: next.stage });
+      setJob(jobId, { stage: next.stage }).catch(() => {});
       return;
     }
     if (now - (lastEmit.get(jobId) ?? 0) < 400) return;
@@ -66,10 +69,11 @@ export const createQueue = ({ db, fetcher, concurrency = 2, cacheTtlMs = SIX_HOU
         shared.listeners.forEach((fn) => fn(update));
       }
     })
-      .then((result) => {
-        db.prepare(
-          'INSERT INTO analyses (video_id, result_json, analyzed_at) VALUES (?, ?, ?) ON CONFLICT(video_id) DO UPDATE SET result_json = excluded.result_json, analyzed_at = excluded.analyzed_at'
-        ).run(videoId, JSON.stringify(result), Date.now());
+      .then(async (result) => {
+        await db.run(
+          'INSERT INTO analyses (video_id, result_json, analyzed_at) VALUES (?, ?, ?) ON CONFLICT(video_id) DO UPDATE SET result_json = excluded.result_json, analyzed_at = excluded.analyzed_at',
+          [videoId, JSON.stringify(result), Date.now()]
+        );
         return result;
       })
       .finally(() => inFlight.delete(videoId));
@@ -84,21 +88,21 @@ export const createQueue = ({ db, fetcher, concurrency = 2, cacheTtlMs = SIX_HOU
 
   const runJob = async (job) => {
     progress.set(job.id, { percent: 1, detail: 'Starting', stage: 'reading' });
-    setJob(job.id, { status: 'running', stage: 'reading' });
     try {
-      const result = cached(job.videoId) ?? (await analyzeOnce(job.videoId, (update) => reportProgress(job.id, update)));
-      if (!result?.clips?.length) refundCharge(db, job.userId, job.charge);
+      await setJob(job.id, { status: 'running', stage: 'reading' });
+      const result = (await cached(job.videoId)) ?? (await analyzeOnce(job.videoId, (update) => reportProgress(job.id, update)));
+      if (!result?.clips?.length) await refundCharge(db, job.userId, job.charge);
       finish(job.id);
-      setJob(job.id, { status: 'done', stage: 'done', result_json: JSON.stringify(result), finished_at: Date.now() });
+      await setJob(job.id, { status: 'done', stage: 'done', result_json: JSON.stringify(result), finished_at: Date.now() });
       try {
         onDone?.(job, result);
       } catch {
         // Warming previews is best effort and must never fail a finished job.
       }
     } catch (error) {
-      refundCharge(db, job.userId, job.charge);
       finish(job.id);
-      setJob(job.id, { status: 'failed', stage: 'failed', error_code: error?.code ?? 'failed', finished_at: Date.now() });
+      await refundCharge(db, job.userId, job.charge).catch(() => {});
+      await setJob(job.id, { status: 'failed', stage: 'failed', error_code: error?.code ?? 'failed', finished_at: Date.now() }).catch(() => {});
     }
   };
 
@@ -128,10 +132,10 @@ export const createQueue = ({ db, fetcher, concurrency = 2, cacheTtlMs = SIX_HOU
     };
   };
 
-  const recover = () => {
-    const stuck = db.prepare("SELECT id, user_id, video_id, charge FROM jobs WHERE status IN ('queued', 'running')").all();
+  const recover = async () => {
+    const stuck = await db.all("SELECT id, user_id, video_id, charge FROM jobs WHERE status IN ('queued', 'running')");
     for (const row of stuck) {
-      db.prepare("UPDATE jobs SET status = 'queued', stage = 'queued' WHERE id = ?").run(row.id);
+      await db.run("UPDATE jobs SET status = 'queued', stage = 'queued' WHERE id = ?", [row.id]);
       enqueue({ id: row.id, userId: row.user_id, videoId: row.video_id, charge: row.charge });
     }
     return stuck.length;

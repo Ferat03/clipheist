@@ -77,6 +77,50 @@ describe('auth pages', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('incorrect');
   });
 
+  it('hides Google when the server has no Google client', async () => {
+    renderApp('/login', { '/api/me': { user: null }, '/api/auth/providers': { google: false } });
+    await screen.findByLabelText('Email');
+    expect(screen.queryByRole('link', { name: /continue with google/i })).toBeNull();
+  });
+
+  it('offers Google and keeps the pending video through the redirect', async () => {
+    renderApp('/signup?url=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ', { '/api/me': { user: null }, '/api/auth/providers': { google: true } });
+    const google = await screen.findByRole('link', { name: /continue with google/i });
+    const next = new URL(google.getAttribute('href'), 'http://x').searchParams.get('next');
+    expect(next).toBe('/signup?url=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ');
+  });
+
+  it.each([
+    ['google', /continue with google/i],
+    ['email', /log in with email/i]
+  ])('marks %s as the method used last time', async (method, label) => {
+    document.cookie = `ch_last_login=${method}; path=/`;
+    try {
+      renderApp('/login', { '/api/me': { user: null }, '/api/auth/providers': { google: true } });
+      await screen.findByRole('link', { name: /continue with google/i });
+      expect(screen.getAllByText('Last used')).toHaveLength(1);
+      const holder = screen.getByText('Last used').parentElement;
+      expect(holder).toHaveTextContent(label);
+    } finally {
+      document.cookie = 'ch_last_login=; path=/; max-age=0';
+    }
+  });
+
+  it('explains a failed Google sign-in', async () => {
+    renderApp('/login?error=google', { '/api/me': { user: null }, '/api/auth/providers': { google: true } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Google sign-in did not finish');
+  });
+
+  it('starts the pending video once Google brings the user back signed in', async () => {
+    renderApp('/signup?url=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ', {
+      '/api/me': { user: TRIAL_USER },
+      '/api/auth/providers': { google: true },
+      'POST /api/jobs': () => json({ job: { id: 'g1' } }, 202),
+      '/api/jobs/g1': { job: { id: 'g1', videoId: 'dQw4w9WgXcQ', status: 'done', isTrial: true, lockedCount: 0, clips: [], video: { title: 'From Google', duration: 60, channel: 'c' } } }
+    });
+    expect(await screen.findByText('From Google')).toBeInTheDocument();
+  });
+
   it('protects the dashboard', async () => {
     renderApp('/app', { '/api/me': { user: null } });
     expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument();

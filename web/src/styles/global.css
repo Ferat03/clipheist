@@ -1466,6 +1466,53 @@ p {
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.04);
 }
 
+.btn-google {
+  position: relative;
+  margin-top: 32px;
+  gap: 10px;
+}
+
+.last-used {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  color: var(--pink);
+  background: var(--pink-soft);
+  border: 1px solid rgba(255, 45, 138, 0.3);
+  white-space: nowrap;
+}
+
+.btn-google .last-used {
+  background: #2a0f1d;
+  position: absolute;
+  top: -10px;
+  right: 12px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.form.form-after-google {
+  margin-top: 20px;
+}
+
 .auth-switch {
   margin-top: 24px;
   text-align: center;

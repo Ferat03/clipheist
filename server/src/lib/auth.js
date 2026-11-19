@@ -36,23 +36,23 @@ export const verifyPassword = async (password, stored) => {
 
 const hashToken = (token) => createHash('sha256').update(token).digest('hex');
 
-export const createSession = (db, userId, now = Date.now()) => {
+export const createSession = async (db, userId, now = Date.now()) => {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = now + SESSION_DAYS * 86400000;
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), userId, expiresAt);
+  await db.run('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [hashToken(token), userId, expiresAt]);
   return { token, expiresAt };
 };
 
-export const findSessionUser = (db, token, now = Date.now()) => {
+export const findSessionUser = async (db, token, now = Date.now()) => {
   if (!token || typeof token !== 'string' || token.length > 100) return null;
-  const row = db
-    .prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
-    .get(hashToken(token), now);
-  return row ?? null;
+  return db.get('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?', [
+    hashToken(token),
+    now
+  ]);
 };
 
-export const deleteSession = (db, token) => {
-  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+export const deleteSession = async (db, token) => {
+  if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(token)]);
 };
 
 export const parseCookies = (header) =>
@@ -82,3 +82,11 @@ export const sessionCookie = (token, { secure, expiresAt }) =>
   ]
     .filter(Boolean)
     .join('; ');
+
+// Readable by the web app (not HttpOnly) so the login page can mark the method used last time.
+// It holds only "email" or "google" and outlives logout on purpose.
+export const LAST_LOGIN_COOKIE = 'ch_last_login';
+export const LOGIN_METHODS = new Set(['email', 'google']);
+
+export const lastLoginCookie = (method, { secure }) =>
+  [`${LAST_LOGIN_COOKIE}=${method}`, 'Path=/', 'SameSite=Lax', secure ? 'Secure' : null, 'Max-Age=31536000'].filter(Boolean).join('; ');

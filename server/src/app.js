@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import compression from 'compression';
@@ -43,10 +44,27 @@ const sameOrigin = (config) => (req, res, next) => {
   return allowed.has(origin) ? next() : res.status(403).json({ error: 'Cross-site request blocked.' });
 };
 
+const digest = (value) => createHash('sha256').update(String(value ?? '')).digest();
+
+// In production the API sits behind the Cloudflare Pages proxy (functions/api). The proxy adds a
+// shared secret and the visitor's IP; requests without the secret (someone hitting the origin
+// directly) are refused, and the proxy-reported IP is what rate limits key on.
+export const proxyGuard = (secret) => {
+  const expected = digest(secret);
+  return (req, res, next) => {
+    if (req.path === '/healthz') return res.type('text').send('ok');
+    if (!timingSafeEqual(digest(req.headers['x-proxy-secret']), expected)) return res.status(404).type('text').send('Not found');
+    const clientIp = String(req.headers['x-client-ip'] ?? '').trim();
+    if (clientIp) Object.defineProperty(req, 'ip', { value: clientIp, configurable: true });
+    return next();
+  };
+};
+
 export const createApp = ({ db, fetcher, queue, media, config }) => {
   const app = express();
   app.disable('x-powered-by');
   if (config.isProd) app.set('trust proxy', 1);
+  if (config.proxySecret) app.use(proxyGuard(config.proxySecret));
   app.use(compression({ filter: (req, res) => !String(res.getHeader('Content-Type') ?? '').includes('text/event-stream') && compression.filter(req, res) }));
   app.use(securityHeaders(config.isProd));
 
@@ -65,8 +83,12 @@ export const createApp = ({ db, fetcher, queue, media, config }) => {
   app.use('/api', limiters.api.middleware((req) => `api:${req.ip}`));
   app.use('/api', sameOrigin(config));
   app.use('/api', (req, _res, next) => {
-    req.user = findSessionUser(db, parseCookies(req.headers.cookie)[SESSION_COOKIE]);
-    next();
+    findSessionUser(db, parseCookies(req.headers.cookie)[SESSION_COOKIE])
+      .then((user) => {
+        req.user = user;
+        next();
+      })
+      .catch(next);
   });
   app.use('/api', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');

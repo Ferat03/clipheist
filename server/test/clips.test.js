@@ -57,7 +57,7 @@ const finished = async (agent, exportId) =>
 
 describe('clip detail', () => {
   it('returns the clip with words and the visible ranks', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const res = await agent.get(`/api/jobs/${jobId}/clips/1`).expect(200);
     expect(res.body.clip.rank).toBe(1);
@@ -68,7 +68,7 @@ describe('clip detail', () => {
   });
 
   it('job views do not ship words to the list', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const { job } = (await agent.get(`/api/jobs/${jobId}`)).body;
     expect(job.clips.every((clip) => clip.words === undefined)).toBe(true);
@@ -76,19 +76,19 @@ describe('clip detail', () => {
   });
 
   it('fetches words lazily for clips analyzed before words existed', async () => {
-    const ctx = createTestApp({
+    const ctx = await createTestApp({
       fetcher: createFakeFetcher({
         captions: JSON.stringify({ events: [{ tStartMs: 0, segs: [{ utf8: 'hello' }, { utf8: ' world', tOffsetMs: 400 }] }] })
       })
     });
     const { agent, jobId } = await paidJob(ctx);
-    const row = ctx.db.prepare('SELECT result_json FROM jobs WHERE id = ?').get(jobId);
+    const row = (await ctx.db.get('SELECT result_json FROM jobs WHERE id = ?', [jobId]));
     const result = JSON.parse(row.result_json);
     result.clips = result.clips.map(({ words, ...clip }, index) => (index === 0 ? { ...clip, start: 0, end: 20 } : clip));
-    ctx.db.prepare('UPDATE jobs SET result_json = ? WHERE id = ?').run(JSON.stringify(result), jobId);
+    await ctx.db.run('UPDATE jobs SET result_json = ? WHERE id = ?', [JSON.stringify(result), jobId]);
     const res = await agent.get(`/api/jobs/${jobId}/clips/${result.clips[0].rank}`).expect(200);
     expect(res.body.clip.words.map((word) => word[2])).toEqual(['hello', 'world']);
-    const saved = JSON.parse(ctx.db.prepare('SELECT result_json FROM jobs WHERE id = ?').get(jobId).result_json);
+    const saved = JSON.parse((await ctx.db.get('SELECT result_json FROM jobs WHERE id = ?', [jobId])).result_json);
     expect(saved.clips[0].words).toHaveLength(2);
   });
 
@@ -96,12 +96,12 @@ describe('clip detail', () => {
     const sentence = 'Before the real competition begins Serena will look at his serve and study it closely.'.split(' ');
     const captions = JSON.stringify({ events: [{ tStartMs: 10000, segs: sentence.map((utf8, i) => ({ utf8: i ? ` ${utf8}` : utf8, tOffsetMs: i * 400 })) }] });
     const fetcher = createFakeFetcher({ captions });
-    const ctx = createTestApp({ fetcher });
+    const ctx = await createTestApp({ fetcher });
     const { agent, jobId } = await paidJob(ctx);
-    const row = ctx.db.prepare('SELECT result_json FROM jobs WHERE id = ?').get(jobId);
+    const row = (await ctx.db.get('SELECT result_json FROM jobs WHERE id = ?', [jobId]));
     const result = JSON.parse(row.result_json);
     result.clips = result.clips.map(({ words, ...clip }, index) => (index === 0 ? { ...clip, start: 5, end: 13.2, peak: 9 } : clip));
-    ctx.db.prepare('UPDATE jobs SET result_json = ? WHERE id = ?').run(JSON.stringify(result), jobId);
+    await ctx.db.run('UPDATE jobs SET result_json = ? WHERE id = ?', [JSON.stringify(result), jobId]);
     const before = fetcher.calls.captions;
     const res = await agent.get(`/api/jobs/${jobId}/clips/${result.clips[0].rank}`).expect(200);
     expect(res.body.clip.words.at(-1)[2]).toBe('closely.');
@@ -111,7 +111,7 @@ describe('clip detail', () => {
   });
 
   it('locks trial clips past the free ones', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await trialJob(ctx);
     const { job } = (await agent.get(`/api/jobs/${jobId}`)).body;
     const locked = job.clips.find((clip) => clip.locked);
@@ -121,7 +121,7 @@ describe('clip detail', () => {
   });
 
   it('is private to the owner', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { jobId } = await paidJob(ctx);
     const mallory = await signedUp(ctx);
     await mallory.get(`/api/jobs/${jobId}/clips/1`).expect(404);
@@ -129,7 +129,7 @@ describe('clip detail', () => {
   });
 
   it('404s unknown clips and unfinished jobs', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     await agent.get(`/api/jobs/${jobId}/clips/999`).expect(404);
     await agent.get('/api/jobs/nope/clips/1').expect(404);
@@ -138,7 +138,7 @@ describe('clip detail', () => {
 
 describe('previews', () => {
   it('prepares the footage once and then serves it', async () => {
-    const ctx = createTestApp({ fetcher: createFakeFetcher({ sourceDelay: 20 }) });
+    const ctx = await createTestApp({ fetcher: createFakeFetcher({ sourceDelay: 20 }) });
     const { agent, jobId } = await trialJob(ctx);
     const first = await agent.get(`/api/jobs/${jobId}/clips/1/preview`).expect(200);
     expect(first.body.state).toBe('working');
@@ -152,7 +152,7 @@ describe('previews', () => {
   });
 
   it('supports range requests for seeking', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await trialJob(ctx);
     await agent.get(`/api/jobs/${jobId}/clips/1/preview`);
     await waitFor(async () => (await agent.get(`/api/jobs/${jobId}/clips/1/preview`)).body.state === 'ready');
@@ -162,7 +162,7 @@ describe('previews', () => {
 
   it('reports failures and retries only when asked', async () => {
     const fetcher = createFakeFetcher({ downloadError: true });
-    const ctx = createTestApp({ fetcher });
+    const ctx = await createTestApp({ fetcher });
     const { agent, jobId } = await trialJob(ctx);
     await agent.get(`/api/jobs/${jobId}/clips/1/preview`);
     const failed = await waitFor(async () => {
@@ -178,7 +178,7 @@ describe('previews', () => {
   });
 
   it('works for free-run clips that are visible', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await trialJob(ctx);
     await agent.get(`/api/jobs/${jobId}/clips/1/preview`).expect(200);
   });
@@ -186,7 +186,7 @@ describe('previews', () => {
 
 describe('exports', () => {
   it('renders a plain vertical clip and downloads it with a clear name', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const started = await exportOf(agent, jobId).expect(202);
     expect(started.body.export.state).toBe('working');
@@ -198,7 +198,7 @@ describe('exports', () => {
   });
 
   it('burns captions in when frames are sent', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const started = await exportOf(agent, jobId, { captions: captions() }).expect(202);
     const done = await finished(agent, started.body.export.id);
@@ -208,7 +208,7 @@ describe('exports', () => {
   });
 
   it('exports the original 16:9', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const started = await exportOf(agent, jobId, { format: 'wide' }).expect(202);
     const done = await finished(agent, started.body.export.id);
@@ -216,7 +216,7 @@ describe('exports', () => {
   });
 
   it('reuses the footage cached by the preview', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     await agent.get(`/api/jobs/${jobId}/clips/1/preview`);
     await waitFor(async () => (await agent.get(`/api/jobs/${jobId}/clips/1/preview`)).body.state === 'ready');
@@ -226,7 +226,7 @@ describe('exports', () => {
   });
 
   it('needs a plan', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await trialJob(ctx);
     const res = await exportOf(agent, jobId).expect(402);
     expect(res.body.code).toBe('upgrade');
@@ -248,21 +248,21 @@ describe('exports', () => {
     [{ captions: captions({ timeline: [[0, 0], [1, 9999]] }) }, /timing/],
     [{ captions: captions({ timeline: [[0, 0], 'x'] }) }, /timing/]
   ])('rejects bad input %#', async (body, message) => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const res = await exportOf(agent, jobId, body).expect(400);
     expect(res.body.error).toMatch(message);
   });
 
   it('accepts caption payloads far larger than the normal body limit', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const big = Buffer.concat([Buffer.from(fakePng(1080, 400), 'base64'), Buffer.alloc(200 * 1024)]).toString('base64');
     await exportOf(agent, jobId, { captions: captions({ images: [big, big] }) }).expect(202);
   });
 
   it('keeps downloads private', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     const started = await exportOf(agent, jobId).expect(202);
     await finished(agent, started.body.export.id);
@@ -273,7 +273,7 @@ describe('exports', () => {
   });
 
   it('reports a failed render without crashing', async () => {
-    const ctx = createTestApp({ fetcher: createFakeFetcher({ renderError: true }) });
+    const ctx = await createTestApp({ fetcher: createFakeFetcher({ renderError: true }) });
     const { agent, jobId } = await paidJob(ctx);
     const done = await finished(agent, (await exportOf(agent, jobId).expect(202)).body.export.id);
     expect(done.state).toBe('failed');
@@ -282,20 +282,20 @@ describe('exports', () => {
   });
 
   it('limits how many run at once per user', async () => {
-    const ctx = createTestApp({ fetcher: createFakeFetcher({ sourceDelay: 200 }) });
+    const ctx = await createTestApp({ fetcher: createFakeFetcher({ sourceDelay: 200 }) });
     const { agent, jobId } = await paidJob(ctx);
     for (let i = 0; i < 3; i += 1) await exportOf(agent, jobId).expect(202);
     await exportOf(agent, jobId).expect(429);
   });
 
   it('unknown exports are 404', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const agent = await signedUp(ctx);
     await agent.get('/api/exports/nope').expect(404);
   });
 
   it('blocks cross-site export requests', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const { agent, jobId } = await paidJob(ctx);
     await agent.post(`/api/jobs/${jobId}/clips/1/exports`).set('Origin', 'https://evil.example').send({}).expect(403);
   });
@@ -303,7 +303,7 @@ describe('exports', () => {
 
 describe('demo previews', () => {
   it('serves previews only for the showcased clips', async () => {
-    const ctx = createTestApp();
+    const ctx = await createTestApp();
     const demo = (await request(ctx.app).get('/api/demo')).body;
     if (!demo?.clips) return;
     const first = await request(ctx.app).get(`/api/demo/clips/${demo.clips[0].rank}/preview`).expect(200);

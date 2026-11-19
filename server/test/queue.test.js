@@ -1,27 +1,46 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { analyzeVideo, listeningPercent, thumbAt } from '../src/engine/pipeline.js';
 import { lastChatOffset, toMetadata } from '../src/engine/fetcher.js';
-import { openDb } from '../src/lib/db.js';
 import { toJobView } from '../src/lib/jobView.js';
 import { createQueue } from '../src/lib/queue.js';
+import { openTestDb } from './db.js';
 import { VIDEO_ID, createFakeFetcher } from './helpers.js';
 
 const insertJob = (db, id, { userId = 1, charge = 'trial', status = 'queued' } = {}) =>
-  db
-    .prepare('INSERT INTO jobs (id, user_id, video_id, status, stage, charge, is_trial, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, userId, VIDEO_ID, status, status, charge, charge === 'trial' ? 1 : 0, Date.now());
+  db.run('INSERT INTO jobs (id, user_id, video_id, status, stage, charge, is_trial, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+    id,
+    userId,
+    VIDEO_ID,
+    status,
+    status,
+    charge,
+    charge === 'trial' ? 1 : 0,
+    Date.now()
+  ]);
 
-const setup = (fetcher = createFakeFetcher()) => {
-  const db = openDb();
-  db.prepare("INSERT INTO users (id, email, pass_hash, trial_used, created_at) VALUES (1, 'q@test.dev', 'h', 1, 0)").run();
+const openDbs = [];
+afterEach(async () => {
+  for (const db of openDbs.splice(0)) await db.close();
+});
+
+const openQueueDb = async () => {
+  const db = await openTestDb();
+  openDbs.push(db);
+  await db.run("INSERT INTO users (id, email, pass_hash, trial_used, created_at) VALUES (1, 'q@test.dev', 'h', 1, 0)");
+  return db;
+};
+
+const setup = async (fetcher = createFakeFetcher()) => {
+  const db = await openQueueDb();
   return { db, fetcher, queue: createQueue({ db, fetcher, concurrency: 1 }) };
 };
 
+const flush = () => new Promise((resolve) => setTimeout(resolve, 30));
+
 describe('queue', () => {
   it('hands finished results to onDone and survives a throwing hook', async () => {
-    const db = openDb();
-    db.prepare("INSERT INTO users (id, email, pass_hash, trial_used, created_at) VALUES (1, 'q@test.dev', 'h', 1, 0)").run();
+    const db = await openQueueDb();
     const seen = [];
     const queue = createQueue({
       db,
@@ -32,27 +51,28 @@ describe('queue', () => {
         throw new Error('boom');
       }
     });
-    insertJob(db, 'hook');
+    await insertJob(db, 'hook');
     queue.enqueue({ id: 'hook', userId: 1, videoId: VIDEO_ID, charge: 'trial' });
     await queue.idle();
     expect(seen[0][0]).toBe('hook');
     expect(seen[0][1]).toBeGreaterThan(0);
-    expect(db.prepare('SELECT status FROM jobs WHERE id = ?').get('hook').status).toBe('done');
+    expect((await db.get('SELECT status FROM jobs WHERE id = ?', ['hook'])).status).toBe('done');
   });
 
   it('runs jobs and reports stages to subscribers', async () => {
-    const { db, queue } = setup();
-    insertJob(db, 'j1');
+    const { db, queue } = await setup();
+    await insertJob(db, 'j1');
     const seen = [];
-    queue.subscribe('j1', () => seen.push(db.prepare('SELECT stage FROM jobs WHERE id = ?').get('j1').stage));
+    queue.subscribe('j1', async () => seen.push((await db.get('SELECT stage FROM jobs WHERE id = ?', ['j1'])).stage));
     queue.enqueue({ id: 'j1', userId: 1, videoId: VIDEO_ID, charge: 'trial' });
     await queue.idle();
+    await flush();
     expect(seen).toEqual(expect.arrayContaining(['reading', 'listening', 'scoring', 'done']));
   });
 
   it('unsubscribes cleanly', async () => {
-    const { db, queue } = setup();
-    insertJob(db, 'j2');
+    const { db, queue } = await setup();
+    await insertJob(db, 'j2');
     let calls = 0;
     const unsubscribe = queue.subscribe('j2', () => (calls += 1));
     unsubscribe();
@@ -62,41 +82,41 @@ describe('queue', () => {
   });
 
   it('refunds the charge when a job fails', async () => {
-    const { db, queue } = setup(createFakeFetcher({ metadataError: 'unavailable' }));
-    insertJob(db, 'j3');
+    const { db, queue } = await setup(createFakeFetcher({ metadataError: 'unavailable' }));
+    await insertJob(db, 'j3');
     queue.enqueue({ id: 'j3', userId: 1, videoId: VIDEO_ID, charge: 'trial' });
     await queue.idle();
-    expect(db.prepare('SELECT trial_used FROM users WHERE id = 1').get().trial_used).toBe(0);
-    expect(db.prepare('SELECT status, error_code FROM jobs WHERE id = ?').get('j3')).toEqual({ status: 'failed', error_code: 'unavailable' });
+    expect((await db.get('SELECT trial_used FROM users WHERE id = 1')).trial_used).toBe(0);
+    expect(await db.get('SELECT status, error_code FROM jobs WHERE id = ?', ['j3'])).toEqual({ status: 'failed', error_code: 'unavailable' });
   });
 
   it('refunds when no clips are found', async () => {
     const fetcher = createFakeFetcher({ heatmap: [] });
     fetcher.getCaptions = async () => null;
-    const { db, queue } = setup(fetcher);
-    insertJob(db, 'j4');
+    const { db, queue } = await setup(fetcher);
+    await insertJob(db, 'j4');
     queue.enqueue({ id: 'j4', userId: 1, videoId: VIDEO_ID, charge: 'trial' });
     await queue.idle();
-    expect(db.prepare('SELECT status FROM jobs WHERE id = ?').get('j4').status).toBe('done');
-    expect(db.prepare('SELECT trial_used FROM users WHERE id = 1').get().trial_used).toBe(0);
+    expect((await db.get('SELECT status FROM jobs WHERE id = ?', ['j4'])).status).toBe('done');
+    expect((await db.get('SELECT trial_used FROM users WHERE id = 1')).trial_used).toBe(0);
   });
 
   it('respects the concurrency limit', async () => {
-    const { db, queue } = setup(createFakeFetcher({ delay: 20 }));
-    for (const id of ['a', 'b', 'c']) insertJob(db, id);
+    const { db, queue } = await setup(createFakeFetcher({ delay: 20 }));
+    for (const id of ['a', 'b', 'c']) await insertJob(db, id);
     ['a', 'b', 'c'].forEach((id) => queue.enqueue({ id, userId: 1, videoId: VIDEO_ID, charge: 'lifetime' }));
     expect(queue.stats().active).toBeLessThanOrEqual(1);
     await queue.idle();
-    expect(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'done'").get().n).toBe(3);
+    expect((await db.get("SELECT COUNT(*) AS n FROM jobs WHERE status = 'done'")).n).toBe(3);
   });
 
   it('resumes jobs interrupted by a restart', async () => {
-    const { db, queue } = setup();
-    insertJob(db, 'r1', { status: 'running', charge: 'lifetime' });
-    insertJob(db, 'r2', { status: 'queued', charge: 'lifetime' });
-    expect(queue.recover()).toBe(2);
+    const { db, queue } = await setup();
+    await insertJob(db, 'r1', { status: 'running', charge: 'lifetime' });
+    await insertJob(db, 'r2', { status: 'queued', charge: 'lifetime' });
+    expect(await queue.recover()).toBe(2);
     await queue.idle();
-    expect(db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'done'").get().n).toBe(2);
+    expect((await db.get("SELECT COUNT(*) AS n FROM jobs WHERE status = 'done'")).n).toBe(2);
   });
 });
 
@@ -234,8 +254,8 @@ describe('progress', () => {
 
   it('keeps progress in memory while running and clears it after', async () => {
     const fetcher = createFakeFetcher({ delay: 40 });
-    const { db, queue } = setup(fetcher);
-    insertJob(db, 'p1');
+    const { db, queue } = await setup(fetcher);
+    await insertJob(db, 'p1');
     queue.enqueue({ id: 'p1', userId: 1, videoId: VIDEO_ID, charge: 'lifetime' });
     expect(queue.progressOf('p1')).toMatchObject({ stage: 'reading' });
     await queue.idle();
@@ -249,8 +269,8 @@ describe('progress', () => {
       onProgress(100);
       return null;
     };
-    const { db, queue } = setup(fetcher);
-    insertJob(db, 'p2');
+    const { db, queue } = await setup(fetcher);
+    await insertJob(db, 'p2');
     const seen = [];
     queue.subscribe('p2', () => seen.push(queue.progressOf('p2')?.percent));
     queue.enqueue({ id: 'p2', userId: 1, videoId: VIDEO_ID, charge: 'lifetime' });

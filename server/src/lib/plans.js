@@ -55,38 +55,39 @@ export const chargeFor = (user, now = Date.now()) => {
   return { lifetime: 'lifetime', pro: 'pro', starter: 'credit', trial: 'trial' }[access.plan];
 };
 
-export const applyCharge = (db, user, charge, now = Date.now()) => {
+export const applyCharge = async (db, user, charge, now = Date.now()) => {
   if (charge === 'pro') {
     const reset = now - (user.period_start ?? 0) >= 30 * DAY;
-    db.prepare('UPDATE users SET period_start = ?, period_used = ? WHERE id = ?').run(
+    await db.run('UPDATE users SET period_start = ?, period_used = ? WHERE id = ?', [
       reset ? now : user.period_start,
       (reset ? 0 : user.period_used) + 1,
       user.id
-    );
+    ]);
   } else if (charge === 'credit') {
-    const result = db.prepare('UPDATE users SET credits = credits - 1 WHERE id = ? AND credits > 0').run(user.id);
+    const result = await db.run('UPDATE users SET credits = credits - 1 WHERE id = ? AND credits > 0', [user.id]);
     if (!result.changes) return false;
   } else if (charge === 'trial') {
-    const result = db.prepare('UPDATE users SET trial_used = 1 WHERE id = ? AND trial_used = 0').run(user.id);
+    const result = await db.run('UPDATE users SET trial_used = 1 WHERE id = ? AND trial_used = 0', [user.id]);
     if (!result.changes) return false;
   }
   return true;
 };
 
-export const refundCharge = (db, userId, charge) => {
-  if (charge === 'pro') db.prepare('UPDATE users SET period_used = MAX(period_used - 1, 0) WHERE id = ?').run(userId);
-  else if (charge === 'credit') db.prepare('UPDATE users SET credits = credits + 1 WHERE id = ?').run(userId);
-  else if (charge === 'trial') db.prepare('UPDATE users SET trial_used = 0 WHERE id = ?').run(userId);
+export const refundCharge = async (db, userId, charge) => {
+  if (charge === 'pro') await db.run('UPDATE users SET period_used = GREATEST(period_used - 1, 0) WHERE id = ?', [userId]);
+  else if (charge === 'credit') await db.run('UPDATE users SET credits = credits + 1 WHERE id = ?', [userId]);
+  else if (charge === 'trial') await db.run('UPDATE users SET trial_used = 0 WHERE id = ?', [userId]);
 };
 
-export const grantPlan = (db, userId, planId, { now = Date.now(), customer = null, subscription = null } = {}) => {
-  if (planId === 'starter') db.prepare('UPDATE users SET credits = credits + ? WHERE id = ?').run(PLANS.starter.credits, userId);
-  else if (planId === 'lifetime') db.prepare('UPDATE users SET lifetime = 1 WHERE id = ?').run(userId);
+export const grantPlan = async (db, userId, planId, { now = Date.now(), customer = null, subscription = null } = {}) => {
+  if (planId === 'starter') await db.run('UPDATE users SET credits = credits + ? WHERE id = ?', [PLANS.starter.credits, userId]);
+  else if (planId === 'lifetime') await db.run('UPDATE users SET lifetime = 1 WHERE id = ?', [userId]);
   else if (planId === 'pro') {
-    db.prepare(
-      `UPDATE users SET pro_until = MAX(pro_until, ?) + ?, period_start = ?, period_used = 0,
-       stripe_customer = COALESCE(?, stripe_customer), stripe_subscription = COALESCE(?, stripe_subscription) WHERE id = ?`
-    ).run(now, PRO_PERIOD, now, customer, subscription, userId);
+    await db.run(
+      `UPDATE users SET pro_until = GREATEST(pro_until, ?) + ?, period_start = ?, period_used = 0,
+       stripe_customer = COALESCE(?, stripe_customer), stripe_subscription = COALESCE(?, stripe_subscription) WHERE id = ?`,
+      [now, PRO_PERIOD, now, customer, subscription, userId]
+    );
   } else return false;
   return true;
 };

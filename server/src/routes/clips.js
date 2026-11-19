@@ -3,6 +3,7 @@ import express, { Router } from 'express';
 import { FORMATS, LAYOUTS, OverlayError, parseOverlay } from '../engine/render.js';
 import { parseWords } from '../engine/signals.js';
 import { fitToSpeech, wordsInRange } from '../engine/speech.js';
+import { asyncRoute } from '../lib/asyncRoute.js';
 import { toJobView } from '../lib/jobView.js';
 
 const requireUser = (req, res, next) => (req.user ? next() : res.status(401).json({ error: 'Log in to continue.' }));
@@ -49,7 +50,7 @@ export const clipRoutes = ({ db, fetcher, media, limiter }) => {
   const wordsFor = createWordsLookup(fetcher);
 
   const findClip = async (req, res) => {
-    const row = db.prepare('SELECT * FROM jobs WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+    const row = await db.get('SELECT * FROM jobs WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
     if (!row || row.status !== 'done') {
       res.status(404).json({ error: 'Clip not found.' });
       return null;
@@ -68,15 +69,15 @@ export const clipRoutes = ({ db, fetcher, media, limiter }) => {
     let clip = result.clips.find((item) => item.rank === visible.rank);
     if (!Array.isArray(clip.words)) {
       clip = upgradeClip(clip, await wordsFor(row.video_id), result.video?.duration);
-      const fresh = db.prepare('SELECT result_json FROM jobs WHERE id = ?').get(row.id);
+      const fresh = await db.get('SELECT result_json FROM jobs WHERE id = ?', [row.id]);
       const latest = JSON.parse(fresh.result_json);
       latest.clips = latest.clips.map((item) => (item.rank === clip.rank ? clip : item));
-      db.prepare('UPDATE jobs SET result_json = ? WHERE id = ?').run(JSON.stringify(latest), row.id);
+      await db.run('UPDATE jobs SET result_json = ? WHERE id = ?', [JSON.stringify(latest), row.id]);
     }
     return { row, view, clip, source: { videoId: row.video_id, start: clip.start, end: clip.end } };
   };
 
-  router.get('/:rank', async (req, res) => {
+  router.get('/:rank', asyncRoute(async (req, res) => {
     const found = await findClip(req, res);
     if (!found) return;
     const { row, view, clip } = found;
@@ -89,22 +90,22 @@ export const clipRoutes = ({ db, fetcher, media, limiter }) => {
       ranks,
       clip
     });
-  });
+  }));
 
-  router.get('/:rank/preview', async (req, res) => {
+  router.get('/:rank/preview', asyncRoute(async (req, res) => {
     const found = await findClip(req, res);
     if (!found) return;
     const { state, percent } = media.preview(found.source, { retry: req.query.retry === '1' });
     res.json({ state, percent, error: state === 'failed' ? PREVIEW_ERROR : null });
-  });
+  }));
 
-  router.get('/:rank/preview.mp4', async (req, res) => {
+  router.get('/:rank/preview.mp4', asyncRoute(async (req, res) => {
     const found = await findClip(req, res);
     if (!found) return;
     sendPreview(res, media.preview(found.source));
-  });
+  }));
 
-  router.post('/:rank/exports', limiter.middleware((req) => `export:${req.user.id}`), express.json({ limit: '24mb' }), async (req, res) => {
+  router.post('/:rank/exports', limiter.middleware((req) => `export:${req.user.id}`), express.json({ limit: '24mb' }), asyncRoute(async (req, res) => {
     const found = await findClip(req, res);
     if (!found) return;
     if (found.row.is_trial) return res.status(402).json({ error: 'Downloads come with any plan.', code: 'upgrade' });
@@ -126,7 +127,7 @@ export const clipRoutes = ({ db, fetcher, media, limiter }) => {
     const started = media.startExport({ userId: req.user.id, clip: found.source, format, layout, overlay, name });
     if (!started) return res.status(429).json({ error: 'You have a few downloads running. Let them finish first.' });
     return res.status(202).json({ export: started });
-  });
+  }));
 
   return router;
 };

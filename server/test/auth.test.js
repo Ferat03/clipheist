@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   createSession,
@@ -12,7 +12,7 @@ import {
   validateCredentials,
   verifyPassword
 } from '../src/lib/auth.js';
-import { openDb } from '../src/lib/db.js';
+import { openTestDb } from './db.js';
 import { createRateLimiter } from '../src/lib/rateLimit.js';
 import { checkoutFields, verifyWebhook } from '../src/lib/stripe.js';
 import { PLANS } from '../src/lib/plans.js';
@@ -57,29 +57,32 @@ describe('passwords', () => {
 describe('sessions', () => {
   let db;
   let userId;
-  beforeEach(() => {
-    db = openDb();
-    userId = db.prepare("INSERT INTO users (email, pass_hash, created_at) VALUES ('a@b.co', 'h', 0)").run().lastInsertRowid;
+  beforeEach(async () => {
+    db = await openTestDb();
+    userId = (await db.get("INSERT INTO users (email, pass_hash, created_at) VALUES ('a@b.co', 'h', 0) RETURNING id")).id;
+  });
+  afterEach(async () => {
+    await db.close();
   });
 
-  it('finds the user for a valid token', () => {
-    const { token } = createSession(db, userId);
-    expect(findSessionUser(db, token)?.email).toBe('a@b.co');
+  it('finds the user for a valid token', async () => {
+    const { token } = await createSession(db, userId);
+    expect((await findSessionUser(db, token))?.email).toBe('a@b.co');
   });
-  it('stores only a hash of the token', () => {
-    const { token } = createSession(db, userId);
-    expect(db.prepare('SELECT token_hash FROM sessions').get().token_hash).not.toBe(token);
+  it('stores only a hash of the token', async () => {
+    const { token } = await createSession(db, userId);
+    expect((await db.get('SELECT token_hash FROM sessions')).token_hash).not.toBe(token);
   });
-  it('expires sessions', () => {
-    const { token } = createSession(db, userId, 0);
-    expect(findSessionUser(db, token)).toBeNull();
+  it('expires sessions', async () => {
+    const { token } = await createSession(db, userId, 0);
+    expect(await findSessionUser(db, token)).toBeNull();
   });
-  it('deletes sessions', () => {
-    const { token } = createSession(db, userId);
-    deleteSession(db, token);
-    expect(findSessionUser(db, token)).toBeNull();
+  it('deletes sessions', async () => {
+    const { token } = await createSession(db, userId);
+    await deleteSession(db, token);
+    expect(await findSessionUser(db, token)).toBeNull();
   });
-  it.each([null, '', 'nope', 'x'.repeat(500), 42])('ignores bad token %s', (token) => expect(findSessionUser(db, token)).toBeNull());
+  it.each([null, '', 'nope', 'x'.repeat(500), 42])('ignores bad token %s', async (token) => expect(await findSessionUser(db, token)).toBeNull());
 });
 
 describe('cookies', () => {

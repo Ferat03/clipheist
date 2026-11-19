@@ -1,0 +1,11 @@
+**/node_modules
+web
+data
+functions
+supabase
+server/test
+server/scripts
+.env
+.env.*
+.git
+*.db*

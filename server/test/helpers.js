@@ -2,11 +2,14 @@ import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { afterEach } from 'vitest';
+
 import { createApp } from '../src/app.js';
 import { FetchError } from '../src/engine/fetcher.js';
-import { openDb } from '../src/lib/db.js';
 import { createMedia } from '../src/lib/media.js';
 import { createQueue } from '../src/lib/queue.js';
+
+import { openTestDb } from './db.js';
 
 export const VIDEO_ID = 'dQw4w9WgXcQ';
 export const VIDEO_URL = `https://www.youtube.com/watch?v=${VIDEO_ID}`;
@@ -68,8 +71,18 @@ export const createFakeFetcher = (overrides = {}) => {
   return fetcher;
 };
 
-export const createTestApp = ({ fetcher = createFakeFetcher(), config = {} } = {}) => {
-  const db = openDb();
+const openContexts = [];
+
+afterEach(async () => {
+  const contexts = openContexts.splice(0);
+  for (const ctx of contexts) {
+    await ctx.queue.idle();
+    await ctx.db.close();
+  }
+});
+
+export const createTestApp = async ({ fetcher = createFakeFetcher(), config = {} } = {}) => {
+  const db = await openTestDb();
   const queue = createQueue({ db, fetcher, concurrency: 2 });
   const media = createMedia({ fetcher, dir: mkdtempSync(join(tmpdir(), 'ch-media-')) });
   const app = createApp({
@@ -79,7 +92,9 @@ export const createTestApp = ({ fetcher = createFakeFetcher(), config = {} } = {
     media,
     config: { isProd: false, appOrigin: 'http://localhost:5173', devCheckout: true, stripeKey: '', stripeWebhookSecret: 'whsec_test', authLimit: 1000, jobLimit: 1000, apiLimit: 100000, mediaLimit: 100000, ...config }
   });
-  return { app, db, queue, fetcher, media };
+  const ctx = { app, db, queue, fetcher, media };
+  openContexts.push(ctx);
+  return ctx;
 };
 
 export const ORIGIN = 'http://localhost:5173';
