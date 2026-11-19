@@ -101,6 +101,7 @@ export const createQueue = ({ db, fetcher, concurrency = 2, cacheTtlMs = SIX_HOU
       }
     } catch (error) {
       finish(job.id);
+      if (process.env.NODE_ENV === 'production') console.warn(`job ${job.id} (${job.videoId}) failed: ${error?.code ?? 'failed'}: ${String(error?.message ?? error).slice(0, 300)}`);
       await refundCharge(db, job.userId, job.charge).catch(() => {});
       await setJob(job.id, { status: 'failed', stage: 'failed', error_code: error?.code ?? 'failed', finished_at: Date.now() }).catch(() => {});
     }
