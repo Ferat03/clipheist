@@ -196,6 +196,19 @@ describe('clips page', () => {
     expect(screen.getByText(/You’re seeing the top 3/)).toBeInTheDocument();
   });
 
+  it('keeps a running job up to date by polling when live updates are unavailable', async () => {
+    let calls = 0;
+    renderApp('/app/clips/j1', {
+      '/api/me': { user: TRIAL_USER },
+      '/api/jobs/j1': () => {
+        calls += 1;
+        return json({ job: calls === 1 ? { ...job, status: 'running', stage: 'reading', clips: [], video: null } : job });
+      }
+    });
+    expect(await screen.findByRole('heading', { name: 'GTA stream' }, { timeout: 5000 })).toBeInTheDocument();
+    expect(calls).toBeGreaterThan(1);
+  });
+
   it('sorts by timeline', async () => {
     renderApp('/app/clips/j1', { '/api/me': { user: TRIAL_USER }, '/api/jobs/j1': { job } });
     await screen.findByRole('heading', { name: 'GTA stream' });

@@ -12,6 +12,7 @@ import JobProgress from '../components/JobProgress.jsx';
 import Nav from '../components/Nav.jsx';
 import { useToast } from '../components/Toast.jsx';
 
+const POLL_MS = 3000;
 const isActive = (job) => job && (job.status === 'queued' || job.status === 'running');
 
 const useJob = (id) => {
@@ -20,28 +21,45 @@ const useJob = (id) => {
 
   useEffect(() => {
     let source = null;
+    let poller = null;
     const controller = new AbortController();
+    // Live updates come over SSE; polling backs it up in case a proxy buffers or drops the stream.
+    const startPolling = () => {
+      if (poller) return;
+      poller = setInterval(() => {
+        api(`/jobs/${id}`, { signal: controller.signal })
+          .then(({ job: latest }) => {
+            setJob(latest);
+            if (!isActive(latest)) {
+              clearInterval(poller);
+              source?.close();
+            }
+          })
+          .catch(() => null);
+      }, POLL_MS);
+    };
     api(`/jobs/${id}`, { signal: controller.signal })
       .then(({ job: loaded }) => {
         setJob(loaded);
-        if (!isActive(loaded) || typeof EventSource === 'undefined') return;
+        if (!isActive(loaded)) return;
+        startPolling();
+        if (typeof EventSource === 'undefined') return;
         source = new EventSource(`/api/jobs/${id}/events`);
         source.onmessage = (event) => {
           const next = JSON.parse(event.data);
           setJob(next);
-          if (!isActive(next)) source.close();
+          if (!isActive(next)) {
+            source.close();
+            clearInterval(poller);
+          }
         };
-        source.onerror = () => {
-          source.close();
-          api(`/jobs/${id}`)
-            .then(({ job: latest }) => setJob(latest))
-            .catch(() => null);
-        };
+        source.onerror = () => source.close();
       })
       .catch((err) => err?.name !== 'AbortError' && setError(err));
     return () => {
       controller.abort();
       source?.close();
+      clearInterval(poller);
     };
   }, [id]);
 
