@@ -4,7 +4,9 @@
 # Safe to run again; it updates what is already there.
 
 #Requires -RunAsAdministrator
-$ErrorActionPreference = 'Stop'
+# Continue, not Stop: Windows PowerShell turns any text a tool prints to stderr (like an
+# "update available" notice) into a fatal error under Stop. Each step checks its own result instead.
+$ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $Root = 'C:\clipheist'
 $App = Join-Path $Root 'app'
@@ -50,7 +52,7 @@ Refresh-Path
 foreach ($command in 'yt-dlp', 'ffmpeg', 'deno', 'cloudflared') { if (-not (Have $command)) { throw "$command is missing from $Bin." } }
 
 Step 'Getting the ClipHeist code from GitHub'
-gh auth status 2>$null | Out-Null
+gh auth status 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
   Write-Host 'A browser window will open: sign in to GitHub and approve.' -ForegroundColor Yellow
   gh auth login --hostname github.com --git-protocol https --web
@@ -62,11 +64,14 @@ if (Test-Path (Join-Path $App '.git')) {
 } else {
   gh repo clone $Repo $App
 }
+if (-not (Test-Path (Join-Path $App 'server\src\index.js'))) { throw 'Could not download the ClipHeist code from GitHub.' }
 
 Step 'Installing the engine'
 Push-Location $App
-npm ci --workspace server --omit=dev --no-audit --no-fund | Out-Host
+npm ci --workspace server --omit=dev --no-audit --no-fund 2>&1 | Out-Host
+$installed = $LASTEXITCODE -eq 0
 Pop-Location
+if (-not $installed) { throw 'Installing the engine failed (npm ci). Check the messages above.' }
 
 Step 'Saving the settings file'
 if (Test-Path $envSource) { Copy-Item $envSource (Join-Path $Root 'clipheist.env') -Force }
@@ -74,12 +79,17 @@ $envFile = Join-Path $Root 'clipheist.env'
 icacls $envFile /inheritance:r /grant:r "${env:USERNAME}:F" 'SYSTEM:F' 'Administrators:F' | Out-Null
 
 Step 'Connecting to Cloudflare (to publish the tunnel address)'
-if (-not (Have 'wrangler')) { npm install --global wrangler@3 --no-audit --no-fund | Out-Host; Refresh-Path }
-wrangler whoami 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0 -or -not ((wrangler whoami 2>&1) -match 'logged in')) {
+$env:WRANGLER_SEND_METRICS = 'false'
+if (-not (Have 'wrangler')) { npm install --global wrangler@3 --no-audit --no-fund 2>&1 | Out-Host; Refresh-Path }
+if (-not (Have 'wrangler')) { throw 'Could not install wrangler (Cloudflare CLI).' }
+$who = (& wrangler whoami 2>&1 | Out-String)
+if ($who -notmatch 'You are logged in') {
   Write-Host 'A browser window will open: sign in to Cloudflare and click Allow.' -ForegroundColor Yellow
-  wrangler login
+  & wrangler login 2>&1 | Out-Host
+  $who = (& wrangler whoami 2>&1 | Out-String)
+  if ($who -notmatch 'You are logged in') { throw 'Cloudflare login did not finish. Run this script again.' }
 }
+Write-Host 'Cloudflare connected.'
 
 Step 'Keeping the PC awake on power (lid can be closed)'
 powercfg /change standby-timeout-ac 0
